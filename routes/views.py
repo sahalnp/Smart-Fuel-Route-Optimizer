@@ -26,7 +26,7 @@ class RouteOptimizer(APIView):
                 return Response({"error": "The distance exceeds the vehicle's maximum range."}, status=status.HTTP_400_BAD_REQUEST)
             fuel_needed_gallons = distance_miles / mileage_mpg
             tank_capacity = max_range_miles / mileage_mpg
-            fuel_stops=recommend_fuel_stops(route_info["route_coordinates"], max_range_miles, mileage_mpg)
+            fuel_stops = recommend_fuel_stops(route_info["coordinates"], max_range_miles, mileage_mpg)
             response_data = {
                 "start": start_place,
                 "finish": finish_place,

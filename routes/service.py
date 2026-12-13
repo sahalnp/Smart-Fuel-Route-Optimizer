@@ -87,7 +87,10 @@ def get_route_info(start, finish):
         "coordinates": route["geometry"]["coordinates"]
     }
     
-def recommend_fuel_stops(route_info, request=None):
+def recommend_fuel_stops(route_coordinates, max_range_miles=500, mileage_mpg=10):
+    return get_nearby_stations(route_coordinates, max_range_miles=max_range_miles)
+
+def load_fuel_prices_from_csv(route_info=None, request=None):
     csv_path = BASE_DIR / "fuel-prices-for-be-assessment.csv"
     if not csv_path.exists():
         raise ValueError("Fuel prices CSV file is required")

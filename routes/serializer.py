@@ -14,7 +14,6 @@ class RouteRequestSerializer(serializers.Serializer):
 class VehicleResponseSerializer(serializers.Serializer):
     max_range_miles = serializers.FloatField()
     mileage_mpg = serializers.FloatField()
-    fuel_needed_gallons = serializers.FloatField()
     tank_capacity = serializers.FloatField()
 
 
@@ -22,6 +21,8 @@ class RouteResponseSerializer(serializers.Serializer):
     start = serializers.CharField()
     finish = serializers.CharField()
     distance_miles = serializers.FloatField()
+    fuel_needed_gallons = serializers.FloatField()
     vehicle = VehicleResponseSerializer()
+    fuel_stops = serializers.ListField(required=False)
     
     
