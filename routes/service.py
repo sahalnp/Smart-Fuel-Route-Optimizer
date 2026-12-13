@@ -55,56 +55,9 @@ def get_nearby_stations(route_coordinates, max_distance_miles=5, max_range_miles
                 "distance_from_start": round(distance_from_start, 2)
             })
     return sorted(near,key=lambda x: x["distance_from_start"])   
-    transformer = Transformer.from_crs(
-        "EPSG:4326",
-        "EPSG:5070",
-        always_xy=True
-    )
-    
-
-    route = LineString([
-        transformer.transform(lon, lat)
-        for lon, lat in route_coordinates
-    ])
-    nearby = []
-    stations = FuelPrice.objects.filter(
-        latitude__isnull=False,
-        longitude__isnull=False
-    )
-    for station in stations:
-        point = Point(
-            transformer.transform(
-                station.longitude,
-                station.latitude
-            )
-        )
-        distance_from_route = (
-            route.distance(point) / 1609.344
-        )
-        if distance_from_route <= max_distance_miles:
-            distance_from_start = (
-                route.project(point) / 1609.344
-            )
-            nearby.append({
-                "station_id": station.station_id,
-                "name": station.truckstop_name,
-                "price": float(station.fuel_price),
-                "latitude": station.latitude,
-                "longitude": station.longitude,
-                "distance_from_route": round(distance_from_route, 2),
-                "distance_from_start": round(distance_from_start, 2)
-            })
-    return sorted(
-        nearby,
-        key=lambda x: x["distance_from_start"]
-    )
 
 def get_coordinates(address):
-    location = geolocator.geocode(
-        address,
-        country_codes="us",
-        timeout=10
-    )
+    location = geolocator.geocode(address,country_codes="us",timeout=10)
     if not location:
         raise ValueError("Location not found")
     return {
@@ -115,8 +68,8 @@ def get_coordinates(address):
 def get_route_info(start, finish):
     url = (
         "https://router.project-osrm.org/route/v1/driving/"
-        f"{start['lon']},{start['lat']};"
-        f"{finish['lon']},{finish['lat']}"
+        f"{start['longitude']},{start['latitude']};"
+        f"{finish['longitude']},{finish['latitude']}"
     )
     params = {
         "overview": "full",
@@ -158,12 +111,4 @@ def recommend_fuel_stops(route_info, request=None):
             )
         )
     FuelPrice.objects.bulk_create(fuel_stations, batch_size=1000)
-    get_nearby_stations(route_coordinates=route_info["coordinates"], max_distance_miles=5)
-    
-    
-    
-    
-   
-    
-
-
+    return get_nearby_stations(route_coordinates=route_info["coordinates"], max_distance_miles=5, max_range_miles=500)
