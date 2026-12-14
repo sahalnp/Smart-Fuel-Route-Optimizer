@@ -90,16 +90,36 @@ def get_route_info(start, finish):
 def recommend_fuel_stops(route_coordinates, max_range_miles=500, mileage_mpg=10):
     return get_nearby_stations(route_coordinates, max_range_miles=max_range_miles)
 
-def load_fuel_prices_from_csv(route_info=None, request=None):
+def _geocode_station(address, city, state, city_cache):
+    city_key = (str(city).strip().lower(), str(state).strip().lower())
+    if city_key not in city_cache:
+        try:
+            city_cache[city_key] = get_coordinates(f"{city}, {state}")
+        except Exception:
+            try:
+                city_cache[city_key] = get_coordinates(f"{address}, {city}, {state}")
+            except Exception:
+                city_cache[city_key] = {"latitude": None, "longitude": None}
+    return city_cache[city_key]
+
+def load_fuel_prices_from_csv(route_info=None, request=None, geocode=True, limit=None):
     csv_path = BASE_DIR / "fuel-prices-for-be-assessment.csv"
     if not csv_path.exists():
         raise ValueError("Fuel prices CSV file is required")
-    df = pd.read_csv(csv_path)
-    existing_ids = set( FuelPrice.objects.values_list("station_id", flat=True))
+    df = pd.read_csv(csv_path).drop_duplicates(subset=["OPIS Truckstop ID"])
+    existing_ids = set(FuelPrice.objects.values_list("station_id", flat=True))
     new_rows = df[~df["OPIS Truckstop ID"].astype(str).isin(existing_ids)]
+    if limit is not None:
+        new_rows = new_rows.head(limit)
+
+    city_cache = {}
     fuel_stations = []
     for _, row in new_rows.iterrows():
-        coord = get_coordinates(row["Address"])
+        coord = (
+            _geocode_station(row["Address"], row["City"], row["State"], city_cache)
+            if geocode
+            else {"latitude": None, "longitude": None}
+        )
         fuel_stations.append(
             FuelPrice(
                 station_id=str(row["OPIS Truckstop ID"]),
@@ -113,5 +133,13 @@ def load_fuel_prices_from_csv(route_info=None, request=None):
                 rack_id=row["Rack ID"]
             )
         )
-    FuelPrice.objects.bulk_create(fuel_stations, batch_size=1000)
-    return get_nearby_stations(route_coordinates=route_info["coordinates"], max_distance_miles=5, max_range_miles=500)
+        if len(fuel_stations) >= 500:
+            FuelPrice.objects.bulk_create(fuel_stations, batch_size=500, ignore_conflicts=True)
+            fuel_stations.clear()
+
+    if fuel_stations:
+        FuelPrice.objects.bulk_create(fuel_stations, batch_size=500, ignore_conflicts=True)
+
+    if route_info and "coordinates" in route_info:
+        return get_nearby_stations(route_coordinates=route_info["coordinates"], max_distance_miles=5, max_range_miles=500)
+    return FuelPrice.objects.count()
