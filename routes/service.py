@@ -26,6 +26,12 @@ def calculate_fuel_cost(distance, fuel_price):
     }
 
 def get_nearby_stations(route_coordinates, max_distance_miles=5, max_range_miles=500):
+    if not route_coordinates:
+        return []
+    lons = [lon for lon, _ in route_coordinates]
+    lats = [lat for _, lat in route_coordinates]
+    deg_pad = max(0.2, max_distance_miles / 40.0)
+
     transformer = Transformer.from_crs(
         "EPSG:4326",
         "EPSG:5070",
@@ -36,24 +42,30 @@ def get_nearby_stations(route_coordinates, max_distance_miles=5, max_range_miles
         for lon, lat in route_coordinates
     ])
     near = []
-    stations = FuelPrice.objects.filter(latitude__isnull=False,longitude__isnull=False)
+    stations = FuelPrice.objects.filter(
+        latitude__range=(min(lats) - deg_pad, max(lats) + deg_pad),
+        longitude__range=(min(lons) - deg_pad, max(lons) + deg_pad),
+    ).values("station_id", "truckstop_name", "fuel_price", "latitude", "longitude")
     for station in stations:
-        point = Point(transformer.transform(station.longitude,station.latitude))
+        point = Point(transformer.transform(station["longitude"], station["latitude"]))
         distance_from_route = route.distance(point) / 1609.344
+        if distance_from_route > max_distance_miles:
+            continue
         distance_from_start = route.project(point) / 1609.344
-        fuel_cost_data = calculate_fuel_cost(distance_from_start, station.fuel_price)
-        if (distance_from_route <= max_distance_miles and 0 < distance_from_start <= max_range_miles):
-            near.append({
-                "station_id": station.station_id,
-                "name": station.truckstop_name,
-                "price": float(station.fuel_price),
-                "latitude": station.latitude,
-                "longitude": station.longitude,
-                "fuel_needed when reach there": fuel_cost_data["fuel_needed"] if fuel_cost_data else None,
-                "fuel_cost ": fuel_cost_data["fuel_cost"] if fuel_cost_data else None,
-                "distance_from_route": round(distance_from_route, 2),
-                "distance_from_start": round(distance_from_start, 2)
-            })
+        if not (0 < distance_from_start <= max_range_miles):
+            continue
+        fuel_cost_data = calculate_fuel_cost(distance_from_start, station["fuel_price"])
+        near.append({
+            "station_id": station["station_id"],
+            "name": station["truckstop_name"],
+            "price": float(station["fuel_price"]),
+            "latitude": station["latitude"],
+            "longitude": station["longitude"],
+            "fuel_needed when reach there": fuel_cost_data["fuel_needed"] if fuel_cost_data else None,
+            "fuel_cost ": fuel_cost_data["fuel_cost"] if fuel_cost_data else None,
+            "distance_from_route": round(distance_from_route, 2),
+            "distance_from_start": round(distance_from_start, 2)
+        })
     return sorted(near, key=lambda x: (x["price"], x["distance_from_start"]))
 
 def get_coordinates(address, country_codes="us"):
