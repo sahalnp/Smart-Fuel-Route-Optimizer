@@ -215,7 +215,7 @@ def sync_fuel_prices_from_csv(geocode=True, limit=None, force=False):
     }
 
 def recommend_fuel_stops(route_coordinates, max_range_miles=500, mileage_mpg=10):
-    sync_fuel_prices_from_csv(geocode=True)
+    # sync_fuel_prices_from_csv(geocode=True)
     return get_nearby_stations(route_coordinates, max_range_miles=max_range_miles)
 
 def _geocode_station(address, city, state, city_cache):
