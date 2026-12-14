@@ -22,8 +22,6 @@ class RouteOptimizer(APIView):
             distance_miles = route_info["distance_miles"]
             max_range_miles = vehicle_data.get('max_range_miles', 500)
             mileage_mpg = vehicle_data.get('mileage_mpg', 10)
-            if distance_miles > max_range_miles:
-                return Response({"error": "The distance exceeds the vehicle's maximum range."}, status=status.HTTP_400_BAD_REQUEST)
             fuel_needed_gallons = distance_miles / mileage_mpg
             tank_capacity = max_range_miles / mileage_mpg
             fuel_stops = recommend_fuel_stops(route_info["coordinates"], max_range_miles, mileage_mpg)
