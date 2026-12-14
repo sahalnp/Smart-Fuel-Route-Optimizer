@@ -87,7 +87,114 @@ def get_route_info(start, finish):
         "coordinates": route["geometry"]["coordinates"]
     }
     
+_last_csv_mtime = None
+
+def _clean_str(val):
+    return None if pd.isna(val) else str(val)
+
+def _clean_float(val):
+    return None if pd.isna(val) else float(val)
+
+def sync_fuel_prices_from_csv(geocode=True, limit=None, force=False):
+    global _last_csv_mtime
+    csv_path = BASE_DIR / "fuel-prices-for-be-assessment.csv"
+    if not csv_path.exists():
+        raise ValueError("Fuel prices CSV file is required")
+
+    current_mtime = csv_path.stat().st_mtime
+    if not force and _last_csv_mtime == current_mtime:
+        return {"created": 0, "updated": 0, "deleted": 0, "skipped": True}
+
+    df = pd.read_csv(csv_path)
+    df["station_id_str"] = df["OPIS Truckstop ID"].astype(str).str.strip()
+    df = df.drop_duplicates(subset=["station_id_str"])
+
+    csv_ids = set(df["station_id_str"])
+    existing_map = {obj.station_id: obj for obj in FuelPrice.objects.all()}
+
+    stale_ids = [sid for sid in existing_map if sid not in csv_ids]
+    deleted_count = 0
+    if stale_ids:
+        deleted_count, _ = FuelPrice.objects.filter(station_id__in=stale_ids).delete()
+
+    city_cache = {}
+    to_create = []
+    to_update = []
+    processed_new = 0
+
+    for _, row in df.iterrows():
+        sid = row["station_id_str"]
+        name = _clean_str(row["Truckstop Name"])
+        price = _clean_float(row["Retail Price"])
+        address = _clean_str(row["Address"])
+        city = _clean_str(row["City"])
+        state = _clean_str(row["State"])
+        rack_id = _clean_str(row["Rack ID"])
+
+        if sid in existing_map:
+            obj = existing_map[sid]
+            location_changed = (obj.city != city or obj.state != state)
+            fields_changed = (
+                obj.truckstop_name != name
+                or obj.fuel_price != price
+                or obj.address != address
+                or location_changed
+                or obj.rack_id != rack_id
+            )
+            if fields_changed:
+                obj.truckstop_name = name
+                obj.fuel_price = price
+                obj.address = address
+                obj.city = city
+                obj.state = state
+                obj.rack_id = rack_id
+                if geocode and location_changed:
+                    coord = _geocode_station(address, city, state, city_cache)
+                    obj.latitude = coord["latitude"]
+                    obj.longitude = coord["longitude"]
+                to_update.append(obj)
+        else:
+            if limit is not None and processed_new >= limit:
+                continue
+            processed_new += 1
+            coord = (
+                _geocode_station(address, city, state, city_cache)
+                if geocode
+                else {"latitude": None, "longitude": None}
+            )
+            to_create.append(
+                FuelPrice(
+                    station_id=sid,
+                    latitude=coord["latitude"],
+                    longitude=coord["longitude"],
+                    truckstop_name=name,
+                    fuel_price=price,
+                    address=address,
+                    city=city,
+                    state=state,
+                    rack_id=rack_id,
+                )
+            )
+
+    if to_update:
+        FuelPrice.objects.bulk_update(
+            to_update,
+            ["truckstop_name", "fuel_price", "address", "city", "state", "rack_id", "latitude", "longitude"],
+            batch_size=500,
+        )
+    if to_create:
+        FuelPrice.objects.bulk_create(to_create, batch_size=500, ignore_conflicts=True)
+
+    _last_csv_mtime = current_mtime
+    return {
+        "created": len(to_create),
+        "updated": len(to_update),
+        "deleted": deleted_count,
+        "skipped": False,
+    }
+
 def recommend_fuel_stops(route_coordinates, max_range_miles=500, mileage_mpg=10):
+    sync_fuel_prices_from_csv(geocode=True)
     return get_nearby_stations(route_coordinates, max_range_miles=max_range_miles)
 
 def _geocode_station(address, city, state, city_cache):
@@ -103,43 +210,7 @@ def _geocode_station(address, city, state, city_cache):
     return city_cache[city_key]
 
 def load_fuel_prices_from_csv(route_info=None, request=None, geocode=True, limit=None):
-    csv_path = BASE_DIR / "fuel-prices-for-be-assessment.csv"
-    if not csv_path.exists():
-        raise ValueError("Fuel prices CSV file is required")
-    df = pd.read_csv(csv_path).drop_duplicates(subset=["OPIS Truckstop ID"])
-    existing_ids = set(FuelPrice.objects.values_list("station_id", flat=True))
-    new_rows = df[~df["OPIS Truckstop ID"].astype(str).isin(existing_ids)]
-    if limit is not None:
-        new_rows = new_rows.head(limit)
-
-    city_cache = {}
-    fuel_stations = []
-    for _, row in new_rows.iterrows():
-        coord = (
-            _geocode_station(row["Address"], row["City"], row["State"], city_cache)
-            if geocode
-            else {"latitude": None, "longitude": None}
-        )
-        fuel_stations.append(
-            FuelPrice(
-                station_id=str(row["OPIS Truckstop ID"]),
-                latitude=coord["latitude"],
-                longitude=coord["longitude"],
-                truckstop_name=row["Truckstop Name"],
-                fuel_price=row["Retail Price"],
-                address=row["Address"],
-                city=row["City"],
-                state=row["State"],
-                rack_id=row["Rack ID"]
-            )
-        )
-        if len(fuel_stations) >= 500:
-            FuelPrice.objects.bulk_create(fuel_stations, batch_size=500, ignore_conflicts=True)
-            fuel_stations.clear()
-
-    if fuel_stations:
-        FuelPrice.objects.bulk_create(fuel_stations, batch_size=500, ignore_conflicts=True)
-
+    sync_fuel_prices_from_csv(geocode=geocode, limit=limit, force=True)
     if route_info and "coordinates" in route_info:
         return get_nearby_stations(route_coordinates=route_info["coordinates"], max_distance_miles=5, max_range_miles=500)
     return FuelPrice.objects.count()
