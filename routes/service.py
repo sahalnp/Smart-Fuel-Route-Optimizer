@@ -54,10 +54,10 @@ def get_nearby_stations(route_coordinates, max_distance_miles=5, max_range_miles
                 "distance_from_route": round(distance_from_route, 2),
                 "distance_from_start": round(distance_from_start, 2)
             })
-    return sorted(near,key=lambda x: x["distance_from_start"])   
+    return sorted(near, key=lambda x: (x["price"], x["distance_from_start"]))
 
-def get_coordinates(address):
-    location = geolocator.geocode(address,country_codes="us",timeout=10)
+def get_coordinates(address, country_codes="us"):
+    location = geolocator.geocode(address, country_codes=country_codes, timeout=10)
     if not location:
         raise ValueError("Location not found")
     return {
@@ -197,16 +197,25 @@ def recommend_fuel_stops(route_coordinates, max_range_miles=500, mileage_mpg=10)
     sync_fuel_prices_from_csv(geocode=True)
     return get_nearby_stations(route_coordinates, max_range_miles=max_range_miles)
 
+CANADIAN_PROVINCES = {"AB", "BC", "MB", "NB", "NL", "NS", "NT", "NU", "ON", "PE", "QC", "SK", "YT"}
+
 def _geocode_station(address, city, state, city_cache):
-    city_key = (str(city).strip().lower(), str(state).strip().lower())
+    city_clean = str(city or "").strip()
+    state_clean = str(state or "").strip()
+    country = "ca" if state_clean.upper() in CANADIAN_PROVINCES else "us"
+    city_key = (city_clean.lower(), state_clean.lower())
     if city_key not in city_cache:
-        try:
-            city_cache[city_key] = get_coordinates(f"{city}, {state}")
-        except Exception:
+        for query in (
+            f"{city_clean}, {state_clean}",
+            f"{address}, {city_clean}, {state_clean}",
+        ):
             try:
-                city_cache[city_key] = get_coordinates(f"{address}, {city}, {state}")
+                city_cache[city_key] = get_coordinates(query, country_codes=country)
+                break
             except Exception:
-                city_cache[city_key] = {"latitude": None, "longitude": None}
+                continue
+        else:
+            city_cache[city_key] = {"latitude": None, "longitude": None}
     return city_cache[city_key]
 
 def load_fuel_prices_from_csv(route_info=None, request=None, geocode=True, limit=None):
