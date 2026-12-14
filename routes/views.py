@@ -1,3 +1,5 @@
+from concurrent.futures import ThreadPoolExecutor
+
 from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -17,8 +19,11 @@ class RouteOptimizer(APIView):
         vehicle_data = serializer.validated_data.get("vehicle", {})
 
         try:
-            start_coords = get_coordinates(start_place)
-            finish_coords = get_coordinates(finish_place)
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                start_future = executor.submit(get_coordinates, start_place)
+                finish_future = executor.submit(get_coordinates, finish_place)
+                start_coords = start_future.result()
+                finish_coords = finish_future.result()
         except ValueError:
             return Response(
                 {"error": "Could not find coordinates for the provided locations."},

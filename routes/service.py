@@ -1,4 +1,5 @@
 import math
+from functools import lru_cache
 from pathlib import Path
 
 import pandas as pd
@@ -13,6 +14,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 CANADIAN_PROVINCES = {"AB", "BC", "MB", "NB", "NL", "NS", "NT", "NU", "ON", "PE", "QC", "SK", "YT"}
 geolocator = Nominatim(user_agent="fuel_route_optimizer")
 _last_csv_mtime = None
+_stations_cache = None
 
 def calculate_fuel_cost(distance, fuel_price):
     fuel_consumed = distance / 10
@@ -26,6 +28,17 @@ def calculate_fuel_cost(distance, fuel_price):
         "fuel_needed": round(fuel_needed, 2),
         "fuel_cost": round(fuel_cost, 2)
     }
+
+def _get_cached_stations():
+    global _stations_cache
+    if _stations_cache is None:
+        _stations_cache = list(
+            FuelPrice.objects.filter(
+                latitude__isnull=False,
+                longitude__isnull=False,
+            ).values("station_id", "truckstop_name", "fuel_price", "latitude", "longitude")
+        )
+    return _stations_cache
 
 def get_nearby_stations(route_coordinates, max_distance_miles=5, max_range_miles=500):
     if not route_coordinates:
@@ -53,12 +66,12 @@ def get_nearby_stations(route_coordinates, max_distance_miles=5, max_range_miles
         for lon, lat in route_coordinates
     ])
     near = []
-    stations = FuelPrice.objects.filter(
-        latitude__range=(min_lat, max_lat),
-        longitude__range=(min_lon, max_lon),
-    ).values("station_id", "truckstop_name", "fuel_price", "latitude", "longitude")
-    for station in stations:
-        point = Point(transformer.transform(station["longitude"], station["latitude"]))
+    for station in _get_cached_stations():
+        lat = station["latitude"]
+        lon = station["longitude"]
+        if not (min_lat <= lat <= max_lat and min_lon <= lon <= max_lon):
+            continue
+        point = Point(transformer.transform(lon, lat))
         distance_from_route = route.distance(point) / 1609.344
         if distance_from_route > max_distance_miles:
             continue
@@ -79,6 +92,7 @@ def get_nearby_stations(route_coordinates, max_distance_miles=5, max_range_miles
         })
     return sorted(near, key=lambda x: (x["price"], x["distance_from_start"]))
 
+@lru_cache(maxsize=256)
 def get_coordinates(address, country_codes="us"):
     location = geolocator.geocode(address, country_codes=country_codes, timeout=10)
     if not location:
@@ -87,15 +101,15 @@ def get_coordinates(address, country_codes="us"):
         "latitude": location.latitude,
         "longitude": location.longitude
     }
-    
-def get_route_info(start, finish):
+
+@lru_cache(maxsize=256)
+def _fetch_osrm_route(start_lon, start_lat, finish_lon, finish_lat):
     url = (
         "https://router.project-osrm.org/route/v1/driving/"
-        f"{start['longitude']},{start['latitude']};"
-        f"{finish['longitude']},{finish['latitude']}"
+        f"{start_lon},{start_lat};{finish_lon},{finish_lat}"
     )
     params = {
-        "overview": "full",
+        "overview": "simplified",
         "geometries": "geojson"
     }
     response = requests.get(url, params=params, timeout=30)
@@ -109,6 +123,14 @@ def get_route_info(start, finish):
         "duration_minutes": round(route["duration"] / 60, 2),
         "coordinates": route["geometry"]["coordinates"]
     }
+
+def get_route_info(start, finish):
+    return _fetch_osrm_route(
+        start["longitude"],
+        start["latitude"],
+        finish["longitude"],
+        finish["latitude"],
+    )
     
 def _clean_str(val):
     return None if pd.isna(val) else str(val)
@@ -205,6 +227,10 @@ def sync_fuel_prices_from_csv(geocode=True, limit=None, force=False):
         )
     if to_create:
         FuelPrice.objects.bulk_create(to_create, batch_size=500, ignore_conflicts=True)
+
+    if to_create or to_update or deleted_count:
+        global _stations_cache
+        _stations_cache = None
 
     _last_csv_mtime = current_mtime
     return {
