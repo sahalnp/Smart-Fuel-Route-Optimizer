@@ -1,24 +1,25 @@
 import math
-import requests
-from .models import FuelPrice
-from geopy.geocoders import Nominatim
-import pandas as pd
 from pathlib import Path
-from shapely.geometry import LineString, Point
-from pyproj import Transformer
 
+import pandas as pd
+import requests
+from geopy.geocoders import Nominatim
+from pyproj import Transformer
+from shapely.geometry import LineString, Point
+
+from .models import FuelPrice
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-geolocator = Nominatim(
-    user_agent="fuel_route_optimizer"
-)
+CANADIAN_PROVINCES = {"AB", "BC", "MB", "NB", "NL", "NS", "NT", "NU", "ON", "PE", "QC", "SK", "YT"}
+geolocator = Nominatim(user_agent="fuel_route_optimizer")
+_last_csv_mtime = None
 
 def calculate_fuel_cost(distance, fuel_price):
     fuel_consumed = distance / 10
     tank_capacity = 500 / 10
     fuel_remaining = tank_capacity - fuel_consumed
     if fuel_remaining < 0:
-            return None
+        return None
     fuel_needed = 50 - fuel_remaining
     fuel_cost = fuel_needed * fuel_price
     return {
@@ -109,8 +110,6 @@ def get_route_info(start, finish):
         "coordinates": route["geometry"]["coordinates"]
     }
     
-_last_csv_mtime = None
-
 def _clean_str(val):
     return None if pd.isna(val) else str(val)
 
@@ -218,8 +217,6 @@ def sync_fuel_prices_from_csv(geocode=True, limit=None, force=False):
 def recommend_fuel_stops(route_coordinates, max_range_miles=500, mileage_mpg=10):
     sync_fuel_prices_from_csv(geocode=True)
     return get_nearby_stations(route_coordinates, max_range_miles=max_range_miles)
-
-CANADIAN_PROVINCES = {"AB", "BC", "MB", "NB", "NL", "NS", "NT", "NU", "ON", "PE", "QC", "SK", "YT"}
 
 def _geocode_station(address, city, state, city_cache):
     city_clean = str(city or "").strip()
