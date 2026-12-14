@@ -1,3 +1,4 @@
+import math
 import requests
 from .models import FuelPrice
 from geopy.geocoders import Nominatim
@@ -30,7 +31,16 @@ def get_nearby_stations(route_coordinates, max_distance_miles=5, max_range_miles
         return []
     lons = [lon for lon, _ in route_coordinates]
     lats = [lat for _, lat in route_coordinates]
+    start_lon, start_lat = route_coordinates[0]
     deg_pad = max(0.2, max_distance_miles / 40.0)
+    range_miles = max_range_miles + max_distance_miles
+    lat_pad = range_miles / 69.0
+    lon_pad = range_miles / (69.0 * max(0.2, math.cos(math.radians(start_lat))))
+
+    min_lat = max(min(lats) - deg_pad, start_lat - lat_pad)
+    max_lat = min(max(lats) + deg_pad, start_lat + lat_pad)
+    min_lon = max(min(lons) - deg_pad, start_lon - lon_pad)
+    max_lon = min(max(lons) + deg_pad, start_lon + lon_pad)
 
     transformer = Transformer.from_crs(
         "EPSG:4326",
@@ -43,8 +53,8 @@ def get_nearby_stations(route_coordinates, max_distance_miles=5, max_range_miles
     ])
     near = []
     stations = FuelPrice.objects.filter(
-        latitude__range=(min(lats) - deg_pad, max(lats) + deg_pad),
-        longitude__range=(min(lons) - deg_pad, max(lons) + deg_pad),
+        latitude__range=(min_lat, max_lat),
+        longitude__range=(min_lon, max_lon),
     ).values("station_id", "truckstop_name", "fuel_price", "latitude", "longitude")
     for station in stations:
         point = Point(transformer.transform(station["longitude"], station["latitude"]))
